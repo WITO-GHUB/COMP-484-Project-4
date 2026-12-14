@@ -1,6 +1,7 @@
 const CALIBRATE = true;
 const CAMPUS_CENTER = {lat: 34.2400, lng: -118.5290};
 const MAP_ZOOM = 17;
+const HIGH_SCORE = "highScore"
 
 // The five quiz locations. Four are your choice, one is the professor's.
 // TODO: replace every bounds value with real coordinates from calibration mode.
@@ -29,30 +30,75 @@ let correctCount = 0;
 let seconds = 0;
 let timerId;
 
+const mapElement = document.getElementById("map");
 const logElement = document.getElementById("log");
 const resultElement = document.getElementById("result");
 const timerElement = document.getElementById("timer");
+const bestElement = document.getElementById("best");
+const playAgainButton = document.getElementById("playAgain");
+
+playAgainButton.addEventListener("click", () => location.reload());
 
 // Map setup (called by the Google Maps script)
 
 function initMap() {
-    map = new google.maps.Map(document.getElementById("map"), {
-        center: {lat: 34.2400, lng: -118.5290},
-        zoom: 17,
+    map = new google.maps.Map(mapElement, {
+        center: CAMPUS_CENTER,
+        zoom: MAP_ZOOM,
+        mapTypeId: "satellite",
+        disableDefaultUI: true,
         gestureHandling: "none",
+        scrollWheel: false,
         zoomControl: false,
         disableDoubleClickZoom: true,  // double click must NOT zoom, we use it to answer
         keyboardShortcuts: false,      // no arrow-key panning or +/- zoom
         // Hide place labels so the map does not give away the answers
-        styles: [
-            {featureType: "poi", elementType: "labels", stylers: [{visibility: "off"}]}
-        ]
     });
-
-    map.addListener("dblclick", handleDoubleClick);
-    askQuestion();
+        const allBounds = new google.maps.LatLngBounds();
+        locations.forEach(loc => {
+            allBounds.extend({lat: loc.bounds.north, lng: loc.bounds.east});
+            allBounds.extend({lat: loc.bounds.south, lng: loc.bounds.west});
+        });
+        map.fitBounds(allBounds, 40);
+        map.addListener("dblclick", handleDoubleClick);
+        showBestScore();
+        startTimer();
+        askQuestion();
 }
 
+function startTimer() {
+    timerId = setInterval(() => { seconds++; timerElement.textContent = seconds; }, 1000);
+    }
+
+function loadBest() {
+    try {
+        return JSON.parse(localStorage.getItem(HIGH_SCORE));
+    } catch (e) {
+        return null;
+    }
+}
+
+function isBetter(newScore, oldScore) {
+    return !oldScore ||
+        newScore.correct > oldScore.correct ||
+        (newScore.correct === oldScore.correct && newScore.seconds < oldScore.seconds);
+}
+
+function showBestScore() {
+    const best = loadBest();
+    if (best) {
+        bestElement.textContent = best.correct + "/" + locations.length + " in " + best.seconds + "s";
+    }
+}
+
+function saveIfBest(score) {
+    if (isBetter(score, loadBest())) {
+        localStorage.setItem(HIGH_SCORE, JSON.stringify(score));
+        showBestScore();
+        return true;
+    }
+    return false;
+}
 // Quiz logic
 
 // Function to show the next "Where is" prompt
@@ -96,16 +142,53 @@ function handleDoubleClick(event) {
         strokeColor: color,
         strokeWeight: 2,
         fillColor: color,
-        fillOpacity: 0.35,
+        fillOpacity: 0,
         map,
         bounds: b,
         clickable: false
     });
+    fadeInRectangle(rectangle, 0.35);
 
     currentIndex++;
     if (currentIndex < locations.length) {
         askQuestion();
     } else {
-        resultElement.textContent = correctCount + " Correct, " + (locations.length - correctCount) + " Incorrect";
+        showFinalScore();
     }
+}
+
+// Animation
+
+function fadeInRectangle(rectangle, targetOpacity) {
+    let opacity = 0;
+    const fadeId = setInterval(() => {
+        opacity += .05;
+        if (opacity >= targetOpacity) {
+            opacity = targetOpacity;
+            clearInterval(fadeId);
+        }
+        rectangle.setOptions({fillOpacity: opacity});
+    }, 30);
+}
+
+function playMapEffect(className) {
+    mapElement.classList.remove("shake", "glow");
+    void mapElement.offsetWidth;
+    mapElement.classList.add(className);
+}
+
+function showFinalScore() {
+    clearInterval(timerId);
+
+    const incorrect = locations.length - correctCount;
+    resultElement.textContent = correctCount + " Correct, " + incorrect + " Inccorect";
+
+    const isNewBest = saveIfBest({correct: correctCount, seconds: seconds});
+    if (isNewBest) {
+        const note = document.createElement("div");
+        note.className = "Correct";
+        note.textContent = " New High Score";
+        logElement.appendChild(note);
+    }
+    playAgainButton.hidden = false;
 }
